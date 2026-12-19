@@ -5,10 +5,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+# 既定のトークン権限は最小（空）にし、各ジョブで必要な権限のみ付与する。
+permissions: {}
 
 # 同時実行は1つに絞る。進行中のデプロイはキャンセルしない。
 concurrency:
@@ -18,38 +16,57 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
     env:
-      HUGO_VERSION: 0.163.2
+      # Hugo を更新する際は公式リリースの hugo_<ver>_checksums.txt から
+      # hugo_<ver>_linux-amd64.deb の SHA-256 もあわせて更新する。
+      HUGO_VERSION: 0.172.4
+      HUGO_SHA256: 2a3a7b59981575b740f3356a4a3e1977a93d17bdd992420da37b4334b745a00c
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # テーマ名（contour）と同じフォルダ名にチェックアウト。
           path: contour
           fetch-depth: 0  # .GitInfo / .Lastmod 用に全履歴を取得
-      - name: Install Hugo (extended)
+          persist-credentials: false
+      - name: Install Hugo
         run: |
-          wget -O hugo.deb https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb
-          sudo dpkg -i hugo.deb
+          deb="${RUNNER_TEMP}/hugo.deb"
+          curl -fsSL --proto '=https' --tlsv1.2 \
+            -o "${deb}" \
+            "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_${HUGO_VERSION}_linux-amd64.deb"
+          printf '%s  %s\n' "${HUGO_SHA256}" "${deb}" | sha256sum -c -
+          sudo dpkg -i "${deb}"
+          rm -f "${deb}"
       - name: Setup Pages
         id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Build
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           hugo --source contour/exampleSite --themesDir ../.. \
             --gc --minify \
-            --baseURL "${{ steps.pages.outputs.base_url }}/"
+            --baseURL "${PAGES_BASE_URL}/"
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ./contour/exampleSite/public
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
